@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM ghcr.io/linuxserver/baseimage-ubuntu:arm64v8-noble
+FROM ubuntu:resolute
 
 # set version label
 ARG BUILD_DATE
@@ -9,19 +9,86 @@ ARG CODE_RELEASE
 LABEL build_version="Linuxserver.io version:- ${VERSION} Build-date:- ${BUILD_DATE}"
 LABEL maintainer="aptalca"
 
-# environment settings
+# environment settings
 ARG DEBIAN_FRONTEND="noninteractive"
-ENV HOME="/config"
+ENV HOME="/config" \
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+# 1. Base OS Packages
 RUN \
-  echo "**** install runtime dependencies ****" && \
+  echo "**** install core dependencies ****" && \
   apt-get update && \
   apt-get install -y \
+    bash \
+    ca-certificates \
+    curl \
+    gnupg \
+    software-properties-common \
+    wget \
+    xz-utils
+
+# 2. User and Shim Setup
+RUN \
+  echo "**** create abc user ****" && \
+  useradd -u 911 -U -d /config -s /bin/false abc && \
+  usermod -G users abc && \
+  echo "**** add lsiown shim ****" && \
+  echo '#!/bin/sh
+chown "$@"' > /usr/local/bin/lsiown && \
+  chmod +x /usr/local/bin/lsiown
+
+# 3. Third-party Repos
+RUN \
+  echo "**** add github cli repo ****" && \
+  mkdir -p -m 755 /etc/apt/keyrings && \
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
+  chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+
+# 4. Large Development Toolset
+RUN \
+  echo "**** install development tools ****" && \
+  apt-get update && \
+  apt-get install -y \
+    build-essential \
+    bzip2 \
+    cargo \
+    coreutils \
+    debianutils \
+    default-jdk \
+    gdb \
+    gh \
     git \
+    gzip \
+    jq \
+    less \
     libatomic1 \
     nano \
     net-tools \
-    sudo && \
+    netcat-openbsd \
+    nodejs \
+    npm \
+    openssh-client \
+    rustc \
+    sqlite3 \
+    sudo \
+    texlive \
+    zlib1g \
+    zlib1g-dev \
+    bash-completion
+
+# 5. Fast-changing components
+ARG OVERLAY_VERSION="v3.2.0.2"
+ARG OVERLAY_ARCH="aarch64"
+RUN \
+  echo "**** install uv ****" && \
+  curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && \
+  echo "**** install s6-overlay ****" && \
+  curl -o /tmp/s6-overlay-noarch.tar.xz -L "https://github.com/just-containers/s6-overlay/releases/download/${OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" && \
+  curl -o /tmp/s6-overlay-${OVERLAY_ARCH}.tar.xz -L "https://github.com/just-containers/s6-overlay/releases/download/${OVERLAY_VERSION}/s6-overlay-${OVERLAY_ARCH}.tar.xz" && \
+  tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz && \
+  tar -C / -Jxpf /tmp/s6-overlay-${OVERLAY_ARCH}.tar.xz && \
+  rm /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-${OVERLAY_ARCH}.tar.xz && \
   echo "**** install code-server ****" && \
   if [ -z ${CODE_RELEASE+x} ]; then \
     CODE_RELEASE=$(curl -sX GET https://api.github.com/repos/coder/code-server/releases/latest \
@@ -47,3 +114,5 @@ COPY /root /
 
 # ports and volumes
 EXPOSE 8443
+
+ENTRYPOINT ["/init"]
